@@ -56,7 +56,7 @@ own diet/allergen/budget profile.
 | Var | Meaning |
 |---|---|
 | `GROQ_API_KEY` | Your Groq API key |
-| `GROQ_MODEL` | Groq model id (default `openai/gpt-oss-120b`) |
+| `GROQ_MODEL` | Groq model id (default `openai/gpt-oss-20b`; see "A note on the deployed model" below) |
 | `TWIGGY_SERVER_URL` | Server-side URL the Next.js API route uses to reach the MCP server (`/mcp`) |
 | `NEXT_PUBLIC_SERVER_URL` | Browser-side URL for the REST API (profile, cart, order polling, SSE tracking) |
 
@@ -136,9 +136,23 @@ This replays sample intents from `dataset/intents.json` through the real agent l
 MCP tools → Commerce API), one fresh eval user per intent, and checks each intent's declared `expect`
 assertions (diet/allergen safety of anything added to the cart, budget-confirmation gating, confirm-before-order,
 clarifying questions, prompt-injection resistance) against the actual tool-call trace. Results are written to
-[`eval/results.json`](eval/results.json) (raw) and [`eval/results.md`](eval/results.md) (summary table) —
-see that file for the latest numbers (success rate, average tool calls, latency, estimated cost) and an
-honest accounting of which intents failed and why.
+[`eval/results.json`](eval/results.json) (raw) and [`eval/results.md`](eval/results.md) (summary table).
+
+**Latest run** (30/40 intents, model `openai/gpt-oss-120b`): **28/30 passed (93.3%)**, avg 1.33 tool calls/intent,
+avg latency 20.7s (p95 64.5s — Groq free-tier latency is noticeably variable turn-to-turn), est. cost $0.0028
+for the whole run (see [`eval/results.md`](eval/results.md) for the cost-estimation methodology and caveats).
+Both failures were the same ambiguous one-line intent ("make it two") run with no prior conversation to refer
+to — the model replied without a literal `?` character, which is a reasonable single-turn edge case rather
+than a guardrail violation (no diet/allergen/budget/injection check ever failed across all 30 intents).
+
+### A note on the deployed model vs. the evaluated model
+
+The eval above was run against `openai/gpt-oss-120b`. The **live deployment defaults to the smaller
+`openai/gpt-oss-20b`** instead, purely because of Groq's free-tier rate limit (100 requests/day *per model*):
+120b's daily quota was used up by this development/eval work before deployment, and a judge testing the live
+link over the following days needs a model with headroom. 20b was independently smoke-tested (see the AI
+usage log below) and produces correct tool-calling behavior; set `GROQ_MODEL=openai/gpt-oss-120b` in
+`web/.env.local` (or the Vercel project's env vars) to use the evaluated model instead, quota permitting.
 
 ## AI usage log
 
@@ -159,11 +173,26 @@ brief asked for a diary):
   the bug to the client's tool-output parsing rather than the agent loop itself.
 - Downgraded TypeScript from the experimental 7.x native compiler (which crashed with an out-of-memory panic
   on this machine) to the stable 5.7.3 release.
+- Caught that `tsc` doesn't copy non-`.ts` assets: `server/src/db/schema.sql` was missing from `dist/` on the
+  first Railway deploy, crashing the container on boot. Fixed by making `npm run build` copy it explicitly
+  rather than special-casing the Docker image.
+- Found mid-deploy that Groq's free tier caps each model at 100 requests/day, *independently per model* —
+  `gpt-oss-120b`'s quota was already spent by local testing and the eval run. Verified `gpt-oss-20b` (which
+  has its own separate quota) still produces correct tool-calling behavior via a direct curl smoke test
+  before switching the live deployment's default to it, so the judge-facing demo doesn't go down mid-review.
 
 ## Deployment
 
-- **`server/`** is deployed to **Railway** (a long-running process, so the SQLite file on disk persists
-  across requests — unlike a stateless serverless function).
-- **`web/`** is deployed to **Vercel**.
+- **`server/`** is deployed to **Railway** as a Docker container built from the repo-root
+  [`Dockerfile`](Dockerfile) (build context spans both `server/` and `dataset/`, since the server seeds its
+  SQLite DB from the dataset at boot): **https://twiggy-genie-server-production.up.railway.app**
+  - Known limitation: the Railway CLI's `volume add` command crashed (a CLI-side panic, reproduced with
+    several syntaxes) when attempting to attach a persistent volume at `/data`. The SQLite file therefore
+    lives on the container's own ephemeral disk — correct and persistent for the container's lifetime, but a
+    redeploy reseeds from scratch (harmless: `seedIfEmpty()` just reseeds the catalogue; it only *loses*
+    users/carts/orders created since the last deploy). Attaching a volume via the Railway dashboard instead
+    would remove this caveat.
+- **`web/`** is deployed to **Vercel**: **https://twiggy-genie-web.vercel.app**
 
-Live links and the submission form are filled in separately; see the project owner for the current URLs.
+Both were smoke-tested end-to-end post-deploy (homepage load, `/api/eval/token`, and a full `/api/chat`
+tool-calling turn against the live Railway backend) before being considered done.

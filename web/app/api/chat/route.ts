@@ -5,7 +5,7 @@ import { createMCPClient } from '@ai-sdk/mcp';
 export const runtime = 'nodejs';
 
 const SERVER_URL = process.env.TWIGGY_SERVER_URL ?? 'http://localhost:4000';
-const MODEL = process.env.GROQ_MODEL ?? 'openai/gpt-oss-120b';
+const MODEL = process.env.GROQ_MODEL ?? 'openai/gpt-oss-20b';
 
 const SYSTEM_PROMPT = `You are Genie, Twiggy's food ordering assistant. You order food for the
 current user by calling the Twiggy MCP tools: search_restaurants, get_menu, add_to_cart,
@@ -56,13 +56,19 @@ export async function POST(req: Request) {
 
   const { messages }: { messages: UIMessage[] } = await req.json();
 
-  const mcpClient = await createMCPClient({
-    transport: {
-      type: 'http',
-      url: `${SERVER_URL}/mcp`,
-      headers: { Authorization: auth },
-    },
-  });
+  let mcpClient;
+  try {
+    mcpClient = await createMCPClient({
+      transport: {
+        type: 'http',
+        url: `${SERVER_URL}/mcp`,
+        headers: { Authorization: auth },
+      },
+    });
+  } catch (err) {
+    console.error('createMCPClient failed', err);
+    return new Response(`Failed to connect to Twiggy MCP server at ${SERVER_URL}/mcp: ${(err as Error).message}`, { status: 502 });
+  }
 
   const tools = await mcpClient.tools();
   const modelMessages = await convertToModelMessages(messages, { tools });
@@ -76,10 +82,13 @@ export async function POST(req: Request) {
     onFinish: async () => {
       await mcpClient.close();
     },
-    onError: async () => {
+    onError: async (event) => {
+      console.error('streamText error', event.error);
       await mcpClient.close();
     },
   });
 
-  return result.toUIMessageStreamResponse();
+  return result.toUIMessageStreamResponse({
+    onError: (err) => (err instanceof Error ? err.message : String(err)),
+  });
 }
