@@ -40,15 +40,18 @@ export function OrderTracker({ token, orderId }: { token: string; orderId: strin
     <div className="panel">
       <div className="panel-header">
         <span>Live order</span>
-        {data && <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>ETA {data.eta_minutes} min</span>}
+        {data && <span className="money panel-header-sub">ETA {data.eta_minutes} min</span>}
       </div>
       <div className="order-tracker">
         {cancelled ? (
-          <div style={{ color: 'var(--danger)', fontWeight: 600 }}>Order cancelled</div>
+          <div className="order-cancelled">Order cancelled</div>
         ) : (
           <div className="order-stage-list">
             {STAGES.map((stage, i) => (
-              <div key={stage} className={`order-stage ${i <= currentIndex ? 'done' : ''}`}>
+              <div
+                key={stage}
+                className={`order-stage ${i < currentIndex ? 'done' : ''} ${i === currentIndex ? 'current' : ''}`}
+              >
                 <span className="dot" />
                 <span>{stage.replace(/_/g, ' ')}</span>
               </div>

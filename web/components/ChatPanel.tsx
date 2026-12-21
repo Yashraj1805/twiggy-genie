@@ -3,6 +3,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, isDynamicToolUIPart, isToolUIPart, getToolOrDynamicToolName } from 'ai';
+import { GenieMark } from '@/components/icons';
+
+function summarizeToolOutput(output: unknown): unknown {
+  if (output && typeof output === 'object' && 'structuredContent' in output) {
+    return (output as { structuredContent: unknown }).structuredContent;
+  }
+  return output;
+}
+
+// Genie's replies use light markdown (bold, the occasional link) but never
+// anything structural — a tiny inline parser is enough and skips pulling in
+// a full markdown renderer for a chat bubble.
+function renderInlineMarkdown(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
 
 const SUGGESTIONS = [
   'Order something spicy under ₹300 that arrives in 30 minutes',
@@ -74,8 +95,19 @@ export function ChatPanel({
     <div className="panel chat-panel">
       <div className="chat-history" ref={historyRef}>
         {messages.length === 0 && (
-          <div className="cart-empty">
-            Tell Genie what you&apos;re in the mood for — diet, allergens and budget already come from your profile.
+          <div className="chat-empty-state">
+            <div className="chat-empty-mark">
+              <GenieMark />
+            </div>
+            <h2>What are you craving?</h2>
+            <p>Diet, allergens and budget already come from your profile — just tell Genie what you want.</p>
+            <div className="empty-suggestions">
+              {SUGGESTIONS.map((s) => (
+                <button key={s} className="suggestion-card" onClick={() => handleSend(s)}>
+                  {s}
+                </button>
+              ))}
+            </div>
           </div>
         )}
         {messages.map((message) => (
@@ -84,7 +116,7 @@ export function ChatPanel({
               if (part.type === 'text') {
                 return (
                   <div className={`msg-row ${message.role}`} key={i}>
-                    <div className="bubble">{part.text}</div>
+                    <div className="bubble">{renderInlineMarkdown(part.text)}</div>
                   </div>
                 );
               }
@@ -93,11 +125,16 @@ export function ChatPanel({
                 return (
                   <div className="msg-row assistant" key={i}>
                     <div className="tool-trace">
-                      <span className="tool-name">🔧 {name}</span>
-                      {part.state === 'input-available' || part.state === 'output-available' ? (
+                      <span className="tool-name">
+                        <span className="tool-dot" />
+                        {name}
+                      </span>
+                      {part.input != null && Object.keys(part.input as object).length > 0 && (
                         <pre>{JSON.stringify(part.input, null, 1)}</pre>
-                      ) : null}
-                      {part.state === 'output-available' && <pre>→ {JSON.stringify(part.output, null, 1)}</pre>}
+                      )}
+                      {part.state === 'output-available' && (
+                        <pre>→ {JSON.stringify(summarizeToolOutput(part.output), null, 1)}</pre>
+                      )}
                       {part.state === 'output-error' && <pre>error: {part.errorText}</pre>}
                     </div>
                   </div>
@@ -109,18 +146,24 @@ export function ChatPanel({
         ))}
         {busy && (
           <div className="msg-row assistant">
-            <div className="bubble">…</div>
+            <div className="bubble typing-bubble">
+              <span />
+              <span />
+              <span />
+            </div>
           </div>
         )}
       </div>
 
-      <div className="hint-chips">
-        {SUGGESTIONS.map((s) => (
-          <button key={s} className="hint-chip" onClick={() => handleSend(s)} disabled={busy}>
-            {s}
-          </button>
-        ))}
-      </div>
+      {messages.length > 0 && (
+        <div className="hint-chips">
+          {SUGGESTIONS.map((s) => (
+            <button key={s} className="hint-chip" onClick={() => handleSend(s)} disabled={busy}>
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
 
       <form
         className="chat-input-row"

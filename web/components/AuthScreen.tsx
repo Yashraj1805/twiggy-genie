@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { login, quickStart, signup } from '@/lib/api';
+import { BoltIcon, GenieMark, PulseIcon, ShieldIcon } from '@/components/icons';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
 const DIETS = ['veg', 'nonveg', 'jain', 'eggetarian'];
@@ -11,6 +12,12 @@ const QUICK_STARTS = [
   { label: 'Veg · no peanuts · Bengaluru', diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' },
   { label: 'Jain · Mumbai', diet: 'jain', allergens: [], city: 'Mumbai' },
   { label: 'Non-veg · no shellfish · Chennai', diet: 'nonveg', allergens: ['shellfish'], city: 'Chennai' },
+];
+
+const FEATURES = [
+  { icon: BoltIcon, title: 'Visible tool calls', body: 'Every search, cart edit and order step shows up as it happens.' },
+  { icon: ShieldIcon, title: 'Guardrailed', body: "Diet, allergens and your ₹2000 budget gate are enforced server-side, not just promised." },
+  { icon: PulseIcon, title: 'Live tracking', body: 'Watch your order move from placed to delivered in real time.' },
 ];
 
 export function AuthScreen({ onAuth }: { onAuth: (token: string) => void }) {
@@ -64,105 +71,134 @@ export function AuthScreen({ onAuth }: { onAuth: (token: string) => void }) {
   }
 
   return (
-    <div className="auth-screen">
-      <div className="auth-card">
-        <h1>Genie</h1>
-        <p className="sub">Twiggy&apos;s AI ordering assistant — sign up, then just ask.</p>
+    <div className="auth-shell">
+      <div className="auth-hero">
+        <div className="auth-hero-blob" style={{ width: 340, height: 340, top: -80, right: -100 }} />
+        <div className="auth-hero-blob" style={{ width: 220, height: 220, bottom: -60, left: -40 }} />
 
-        {error && <div className="auth-error">{error}</div>}
-
-        <form onSubmit={handleSubmit}>
-          <div className="field">
-            <label>Email</label>
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>Password</label>
-            <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </div>
-
-          {mode === 'signup' && (
-            <>
-              <div className="field">
-                <label>Name</label>
-                <input required value={name} onChange={(e) => setName(e.target.value)} />
-              </div>
-              <div className="field">
-                <label>Delivery address</label>
-                <input required value={address} onChange={(e) => setAddress(e.target.value)} />
-              </div>
-              <div className="field-row">
-                <div className="field">
-                  <label>City</label>
-                  <select value={city} onChange={(e) => setCity(e.target.value)}>
-                    {CITIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Diet</label>
-                  <select value={diet} onChange={(e) => setDiet(e.target.value)}>
-                    {DIETS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="field">
-                <label>Allergens to avoid</label>
-                <div className="hint-chips">
-                  {ALLERGEN_OPTIONS.map((a) => (
-                    <button
-                      type="button"
-                      key={a}
-                      className="hint-chip"
-                      style={allergens.includes(a) ? { borderColor: 'var(--brand)', color: 'var(--brand)' } : undefined}
-                      onClick={() => toggleAllergen(a)}
-                    >
-                      {a}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="field">
-                <label>Default budget (₹)</label>
-                <input type="number" min={100} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
-              </div>
-            </>
-          )}
-
-          <button className="auth-submit" disabled={loading} type="submit">
-            {loading ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}
-          </button>
-        </form>
-
-        <div className="auth-toggle">
-          {mode === 'login' ? (
-            <>
-              New here? <button onClick={() => setMode('signup')}>Create an account</button>
-            </>
-          ) : (
-            <>
-              Already have an account? <button onClick={() => setMode('login')}>Log in</button>
-            </>
-          )}
+        <div className="auth-hero-mark">
+          <GenieMark />
         </div>
+        <h1>Order food by just asking.</h1>
+        <p className="auth-hero-sub">
+          Genie is Twiggy&apos;s ordering agent — it searches restaurants, builds your cart and places the
+          order itself, over the same MCP tools any AI assistant can call.
+        </p>
+        <div className="auth-hero-features">
+          {FEATURES.map((f) => (
+            <div className="auth-hero-feature" key={f.title}>
+              <span className="dot">
+                <f.icon />
+              </span>
+              <span>
+                <strong>{f.title}.</strong> {f.body}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
 
-        <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-          <div className="sub" style={{ marginBottom: 8 }}>
-            Or try a demo profile instantly:
+      <div className="auth-form-wrap">
+        <div className="auth-card">
+          <h1>{mode === 'login' ? 'Welcome back' : 'Create your profile'}</h1>
+          <p className="sub">
+            {mode === 'login'
+              ? 'Log in to keep chatting with Genie.'
+              : "Diet, allergens, city and budget — Genie uses these on every order so you don't repeat yourself."}
+          </p>
+
+          {error && <div className="auth-error">{error}</div>}
+
+          <form onSubmit={handleSubmit}>
+            <div className="field">
+              <label>Email</label>
+              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Password</label>
+              <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
+            </div>
+
+            {mode === 'signup' && (
+              <>
+                <div className="field">
+                  <label>Name</label>
+                  <input required value={name} onChange={(e) => setName(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>Delivery address</label>
+                  <input required value={address} onChange={(e) => setAddress(e.target.value)} />
+                </div>
+                <div className="field-row">
+                  <div className="field">
+                    <label>City</label>
+                    <select value={city} onChange={(e) => setCity(e.target.value)}>
+                      {CITIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Diet</label>
+                    <select value={diet} onChange={(e) => setDiet(e.target.value)}>
+                      {DIETS.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="field">
+                  <label>Allergens to avoid</label>
+                  <div className="hint-chips">
+                    {ALLERGEN_OPTIONS.map((a) => (
+                      <button
+                        type="button"
+                        key={a}
+                        className={`hint-chip${allergens.includes(a) ? ' selected' : ''}`}
+                        onClick={() => toggleAllergen(a)}
+                      >
+                        {a}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="field">
+                  <label>Default budget (₹)</label>
+                  <input type="number" min={100} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
+                </div>
+              </>
+            )}
+
+            <button className="auth-submit" disabled={loading} type="submit">
+              {loading ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}
+            </button>
+          </form>
+
+          <div className="auth-toggle">
+            {mode === 'login' ? (
+              <>
+                New here? <button onClick={() => setMode('signup')}>Create an account</button>
+              </>
+            ) : (
+              <>
+                Already have an account? <button onClick={() => setMode('login')}>Log in</button>
+              </>
+            )}
           </div>
-          <div className="hint-chips">
-            {QUICK_STARTS.map((qs) => (
-              <button key={qs.label} type="button" className="hint-chip" onClick={() => handleQuickStart(qs)} disabled={loading}>
-                {qs.label}
-              </button>
-            ))}
+
+          <div className="auth-demo-divider">
+            <div className="auth-demo-label">Or try a demo profile instantly:</div>
+            <div className="hint-chips">
+              {QUICK_STARTS.map((qs) => (
+                <button key={qs.label} type="button" className="hint-chip" onClick={() => handleQuickStart(qs)} disabled={loading}>
+                  {qs.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>

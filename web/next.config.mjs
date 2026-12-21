@@ -10,6 +10,9 @@ const nextConfig = {
     root: __dirname,
   },
   agentRules: false,
+  experimental: {
+    agentUpgrade: false,
+  },
 };
 
 export default nextConfig;

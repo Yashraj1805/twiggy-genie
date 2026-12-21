@@ -7,6 +7,7 @@ import { CartPanel } from '@/components/CartPanel';
 import { OrderTracker } from '@/components/OrderTracker';
 import { getProfile, type Profile } from '@/lib/api';
 import { clearToken, getToken, setToken } from '@/lib/session';
+import { GenieMark } from '@/components/icons';
 
 export default function Home() {
   const [token, setTokenState] = useState<string | null>(null);
@@ -57,7 +58,9 @@ export default function Home() {
     <div className="app-shell">
       <div className="topbar">
         <div className="brand">
-          <span className="brand-mark">G</span>
+          <span className="brand-mark">
+            <GenieMark />
+          </span>
           Genie
         </div>
         <div className="profile-pill">
