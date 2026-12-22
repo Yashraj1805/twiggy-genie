@@ -32,6 +32,46 @@ const SUGGESTIONS = [
   'Track my last order',
 ];
 
+const TOOL_LABELS: Record<string, string> = {
+  search_restaurants: 'Searching restaurants…',
+  get_menu: 'Loading the menu…',
+  add_to_cart: 'Adding to your cart…',
+  view_cart: 'Checking your cart…',
+  preview_order: 'Building your order preview…',
+  place_order: 'Placing your order…',
+  track_order: 'Checking your order status…',
+  cancel_order: 'Cancelling your order…',
+};
+
+type ChatMessage = ReturnType<typeof useChat>['messages'][number];
+
+// A Groq tool call round-trips to Railway fast enough that the "Calling X…"
+// state is usually invisible — almost all of a 30-40s turn is model
+// generation time between calls, not tool execution. So the label falls back
+// to a message that escalates with elapsed time, since a flat "Thinking…"
+// for 30+ seconds reads as stuck, especially mid-demo.
+function getBusyLabel(messages: ChatMessage[], busy: boolean, elapsedMs: number): string | null {
+  if (!busy) return null;
+  const last = messages[messages.length - 1];
+  if (last && last.role === 'assistant') {
+    const hasText = last.parts.some((p) => p.type === 'text' && p.text.trim().length > 0);
+    if (hasText) return null;
+    for (let i = last.parts.length - 1; i >= 0; i--) {
+      const part = last.parts[i];
+      if (isDynamicToolUIPart(part) || isToolUIPart(part)) {
+        if (part.state !== 'output-available' && part.state !== 'output-error') {
+          const name = getToolOrDynamicToolName(part);
+          return TOOL_LABELS[name] ?? `Calling ${name}…`;
+        }
+        break;
+      }
+    }
+  }
+  if (elapsedMs > 15000) return 'Still working — this can take up to a minute…';
+  if (elapsedMs > 5000) return 'Working on it…';
+  return 'Thinking…';
+}
+
 export function ChatPanel({
   token,
   onCartChanged,
@@ -61,6 +101,22 @@ export function ChatPanel({
     wasBusy.current = busy;
   }, [status, onCartChanged]);
 
+  const busy = status === 'submitted' || status === 'streaming';
+  const busyStartRef = useRef<number | null>(null);
+  const [busyElapsedMs, setBusyElapsedMs] = useState(0);
+  useEffect(() => {
+    if (!busy) {
+      busyStartRef.current = null;
+      setBusyElapsedMs(0);
+      return;
+    }
+    if (busyStartRef.current == null) busyStartRef.current = Date.now();
+    const id = setInterval(() => {
+      setBusyElapsedMs(Date.now() - (busyStartRef.current ?? Date.now()));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [busy]);
+
   useEffect(() => {
     for (const message of messages) {
       if (message.role !== 'assistant') continue;
@@ -89,7 +145,7 @@ export function ChatPanel({
     setInput('');
   }
 
-  const busy = status === 'submitted' || status === 'streaming';
+  const busyLabel = getBusyLabel(messages, busy, busyElapsedMs);
 
   return (
     <div className="panel chat-panel">
@@ -144,12 +200,15 @@ export function ChatPanel({
             })}
           </div>
         ))}
-        {busy && (
+        {busyLabel && (
           <div className="msg-row assistant">
             <div className="bubble typing-bubble">
-              <span />
-              <span />
-              <span />
+              <span className="typing-label">{busyLabel}</span>
+              <span className="typing-dots">
+                <span />
+                <span />
+                <span />
+              </span>
             </div>
           </div>
         )}

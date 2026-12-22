@@ -100,6 +100,12 @@ export function AuthScreen({ onAuth }: { onAuth: (token: string) => void }) {
 
       <div className="auth-form-wrap">
         <div className="auth-card">
+          <div className="auth-form-brand">
+            <span className="auth-form-brand-mark">
+              <GenieMark />
+            </span>
+            Genie
+          </div>
           <h1>{mode === 'login' ? 'Welcome back' : 'Create your profile'}</h1>
           <p className="sub">
             {mode === 'login'

@@ -46,7 +46,10 @@ Ground rules:
    without replying in words: even if you're still missing something, say so instead of only
    calling tools.
 9. Omit a tool argument entirely when you don't have a real value for it (e.g. leave city unset to
-   use the caller's own city) — never invent a placeholder value like "user_city".`;
+   use the caller's own city) — never invent a placeholder value like "user_city".
+10. Keep formatting consistent across every turn: plain sentences, or a short bullet list with
+    **bold** labels (Restaurant, Item, Total, ETA, Order ID) when you summarize a cart, preview or
+    placed order. Never use emoji or exclamation marks.`;
 
 export async function POST(req: Request) {
   const auth = req.headers.get('authorization');
