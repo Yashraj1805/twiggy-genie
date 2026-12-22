@@ -6,12 +6,17 @@ import {
   isToolUIPart,
   getToolOrDynamicToolName,
   type UIMessage,
+  type ModelMessage,
+  type JSONValue,
 } from 'ai';
 import { groq } from '@ai-sdk/groq';
 import { createMCPClient } from '@ai-sdk/mcp';
 
 export const runtime = 'nodejs';
-export const maxDuration = 120;
+// Vercel Hobby plan's hard ceiling for a serverless function is 60s — a
+// higher value here is accepted at build time but silently clamped at
+// runtime, so there is no real headroom to buy beyond this.
+export const maxDuration = 60;
 
 const SERVER_URL = process.env.TWIGGY_SERVER_URL ?? 'http://localhost:4000';
 const MODEL = process.env.GROQ_MODEL ?? 'openai/gpt-oss-20b';
@@ -106,6 +111,36 @@ function pruneOlderTurns(messages: UIMessage[]): UIMessage[] {
   });
 }
 
+/**
+ * `openai/gpt-oss-20b` is a reasoning model: each step's assistant message
+ * carries its reasoning trace, and that trace plus every tool result gets
+ * re-sent on every later step within the same turn. pruneOlderTurns only
+ * ever sees turns that already finished, so a single long turn (several
+ * tool calls deep) can still blow past the 8,000-token cap on its own.
+ * Strip reasoning and compact tool outputs on every step, not just across
+ * turns.
+ */
+function compactModelMessages(messages: ModelMessage[]): ModelMessage[] {
+  return messages.map((message) => {
+    if (message.role === 'assistant' && Array.isArray(message.content)) {
+      return { ...message, content: message.content.filter((part) => part.type !== 'reasoning') };
+    }
+    if (message.role === 'tool') {
+      return {
+        ...message,
+        content: message.content.map((part) => {
+          if (part.type !== 'tool-result' || part.output.type !== 'json') return part;
+          return {
+            ...part,
+            output: { type: 'json' as const, value: compactToolOutput(part.toolName, part.output.value) as JSONValue },
+          };
+        }),
+      };
+    }
+    return message;
+  });
+}
+
 export async function POST(req: Request) {
   const auth = req.headers.get('authorization');
   if (!auth) {
@@ -137,6 +172,31 @@ export async function POST(req: Request) {
     messages: modelMessages,
     tools,
     stopWhen: stepCountIs(10),
+    prepareStep: ({ messages }) => ({ messages: compactModelMessages(messages) }),
+    // This small model occasionally mangles a tool call: running a real tool
+    // name together with trailing commentary ("get_menucommentary"), or
+    // cutting its JSON arguments short. Groq rejects both as a hard,
+    // non-retryable error. Try a cheap local repair before giving up.
+    repairToolCall: async ({ toolCall, tools: availableTools }) => {
+      const validNames = Object.keys(availableTools);
+      if (!validNames.includes(toolCall.toolName)) {
+        const match = validNames.find((name) => toolCall.toolName.startsWith(name));
+        return match ? { ...toolCall, toolName: match } : null;
+      }
+      if (typeof toolCall.input === 'string') {
+        const lastBrace = toolCall.input.lastIndexOf('}');
+        if (lastBrace !== -1) {
+          const candidate = toolCall.input.slice(0, lastBrace + 1);
+          try {
+            JSON.parse(candidate);
+            return { ...toolCall, input: candidate };
+          } catch {
+            return null;
+          }
+        }
+      }
+      return null;
+    },
     onFinish: async () => {
       await mcpClient.close();
     },
