@@ -85,7 +85,7 @@ export function ChatPanel({
   const historyRef = useRef<HTMLDivElement>(null);
   const seenOrderIds = useRef(new Set<string>());
 
-  const { messages, sendMessage, status } = useChat({
+  const { messages, sendMessage, status, error } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
       headers: () => ({ Authorization: `Bearer ${token}` }),
@@ -209,6 +209,14 @@ export function ChatPanel({
                 <span />
                 <span />
               </span>
+            </div>
+          </div>
+        )}
+        {error && !busy && (
+          <div className="msg-row assistant">
+            <div className="chat-error-banner">
+              Connection lost before Genie could reply. If you were placing an order, check your
+              cart or order status below — it may have already gone through.
             </div>
           </div>
         )}

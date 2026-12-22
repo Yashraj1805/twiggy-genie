@@ -361,6 +361,17 @@ a {
   }
 }
 
+.chat-error-banner {
+  max-width: 82%;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-left: 3px solid var(--danger);
+  border-radius: 4px 10px 10px 4px;
+  padding: 10px 14px;
+}
+
 .tool-trace {
   font-size: 12.5px;
   color: var(--ink-muted);

@@ -3,6 +3,7 @@ import { groq } from '@ai-sdk/groq';
 import { createMCPClient } from '@ai-sdk/mcp';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 const SERVER_URL = process.env.TWIGGY_SERVER_URL ?? 'http://localhost:4000';
 const MODEL = process.env.GROQ_MODEL ?? 'openai/gpt-oss-20b';
