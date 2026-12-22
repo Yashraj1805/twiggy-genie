@@ -134,7 +134,7 @@ export function getMenu(
   const restaurant = getRestaurantRow(restaurantId);
   const dishRows = db.prepare('SELECT * FROM dishes WHERE restaurant_id = ?').all(restaurantId) as unknown as DishRow[];
 
-  const dishes = dishRows.map((d) => {
+  const annotated = dishRows.map((d) => {
     const allergens = toDishAllergens(d);
     const dishLike = { veg_type: d.veg_type, jain_friendly: !!d.jain_friendly, allergens };
     return {
@@ -151,6 +151,21 @@ export function getMenu(
       allergen_safe: allergenSafe(JSON.parse(user.allergens), dishLike),
     };
   });
+
+  // A full menu can run 25+ dishes; returned verbatim to a tool-calling model
+  // that carries every past tool result forward as context, that alone can
+  // approach a single request's token budget within a couple of turns. Put
+  // dishes the caller can actually order first, then cap the list — the
+  // agent only needs enough options to make a good pick, not the whole menu.
+  const MAX_MENU_DISHES = 15;
+  const dishes = annotated
+    .sort((a, b) => {
+      const aEligible = a.diet_ok && a.allergen_safe;
+      const bEligible = b.diet_ok && b.allergen_safe;
+      if (aEligible !== bEligible) return aEligible ? -1 : 1;
+      return b.rating - a.rating;
+    })
+    .slice(0, MAX_MENU_DISHES);
 
   return {
     restaurant: { ...restaurant, description: sanitizeText(restaurant.description) },
