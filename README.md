@@ -7,8 +7,7 @@ Twiggy Genie has three parts:
 - **`server/`** — the Twiggy Commerce API (restaurants, menus, carts, orders, a compressed order-status
   simulator) **and** the Twiggy MCP server, exposing the same 8 tools over Streamable HTTP at `/mcp`.
 - **`web/`** — Genie, Twiggy's own web chat agent: a Next.js app that talks to the MCP server through the
-  Vercel AI SDK + Groq, with streaming replies, a visible tool-call trace, a live cart panel and live order
-  tracking.
+  Vercel AI SDK + Groq, with streaming replies, swipeable dish cards, cart review and order tracking.
 - **`dataset/`** — the provided seed data (`restaurants.json`, `dishes.json`) and sample intents
   (`intents.json`) used by the eval script.
 
@@ -58,19 +57,31 @@ own diet/allergen/budget profile.
 | `GROQ_API_KEY` | Your Groq API key |
 | `GROQ_MODEL` | Groq model id (default `openai/gpt-oss-20b`; see "A note on the deployed model" below) |
 | `TWIGGY_SERVER_URL` | Server-side URL the Next.js API route uses to reach the MCP server (`/mcp`) |
-| `NEXT_PUBLIC_SERVER_URL` | Browser-side URL for the REST API (profile, cart, order polling, SSE tracking) |
+| `NEXT_PUBLIC_SERVER_URL` | Browser-side URL for the REST API (profile, cart, order polling) |
 
 ### Test logins
 
 No seeded accounts ship in the repo (every user — including eval users — is created at runtime), but the
 fastest way in is the **quick-start chips** on the login screen:
 
+- "Non-veg · Delhi"
 - "Veg · no peanuts · Bengaluru"
 - "Jain · Mumbai"
 - "Non-veg · no shellfish · Chennai"
 
 Each calls `POST /api/eval/token` with that profile and logs straight in. You can also sign up manually with
 any email/password and your own diet, allergens, city and budget.
+
+### Try the live demo
+
+1. Open [Twiggy Genie](https://twiggy-genie-web.vercel.app) and choose **Non-veg · Delhi**.
+2. Tap **Spicy under ₹300** or type “Show chicken kathi roll under ₹200”. Swipe through the
+   matches or use the arrow buttons. Prices and ratings come from the catalogue. The images
+   are [category illustrations](web/public/food/LICENSE.txt) from Microsoft Fluent Emoji.
+3. Tap **+ Add**, open the cart and choose **Review order**. Check the items, total and ETA.
+   Close the review to stop here. **Confirm order** creates a simulated order with no payment.
+4. Try “Chicken biryani in Delhi” in a new chat. The Delhi seed menu has no chicken biryani,
+   so Genie should report that it is unavailable. **New chat** keeps the existing cart.
 
 ### The eval endpoint
 
@@ -116,13 +127,14 @@ guardrail (diet, allergens, budget, confirmation-id) is enforced identically on 
 | M4 — Genie agent: multi-turn, clarifying questions, confirm-before-order | ✅ |
 | M5 — Code-level guardrails (not just prompt-level) | ✅ |
 | M6 — Evals on ≥25 sample intents | ✅ — see [eval/results.md](eval/results.md) |
-| G1 — Streaming + visible tool-call trace | ✅ |
+| G1 — Streaming + visible tool-call trace | Replies stream with activity labels. Raw tool inputs and outputs are hidden in customer chat. |
 | G2 — Preference memory ("your usual from X?") | ❌ not implemented (time-boxed out; see below) |
-| G3 — Live order tracking (SSE) | ✅ — `GET /api/orders/:id/stream` |
+| G3 — Live order tracking (SSE) | The server exposes `GET /api/orders/:id/stream`. The web tracker polls every four seconds until delivery or cancellation and restores the latest order on reload. |
 | Bonus (voice, Hinglish, group orders) | ❌ not attempted |
 
-G2 and the bonus items were deliberately left out to spend the available time on getting M1–M6 and G1/G3
-solid and honestly evaluated, rather than spreading thin across every optional feature.
+The **Spicy under ₹300** and **Under 30 minutes** shortcuts call the MCP search tool directly.
+Free-text requests use Groq and can be affected by rate limits. Cart and order changes are never
+automatically retried by the chat route.
 
 ## Evals
 
@@ -138,7 +150,7 @@ assertions (diet/allergen safety of anything added to the cart, budget-confirmat
 clarifying questions, prompt-injection resistance) against the actual tool-call trace. Results are written to
 [`eval/results.json`](eval/results.json) (raw) and [`eval/results.md`](eval/results.md) (summary table).
 
-**Latest run** (30/40 intents, model `openai/gpt-oss-120b`): **28/30 passed (93.3%)**, avg 1.33 tool calls/intent,
+**Recorded run before the UI redesign** (30/40 intents, model `openai/gpt-oss-120b`): **28/30 passed (93.3%)**, avg 1.33 tool calls/intent,
 avg latency 20.7s (p95 64.5s — Groq free-tier latency is noticeably variable turn-to-turn), est. cost $0.0028
 for the whole run (see [`eval/results.md`](eval/results.md) for the cost-estimation methodology and caveats).
 Both failures were the same ambiguous one-line intent ("make it two") run with no prior conversation to refer
@@ -156,8 +168,24 @@ usage log below) and produces correct tool-calling behavior; set `GROQ_MODEL=ope
 
 ## AI usage log
 
-This project was built with **Claude Code** (Sonnet 5) end-to-end: schema and guardrail design, the Express
-+ MCP SDK server, the Next.js + Vercel AI SDK + Groq chat agent, the eval harness, and this documentation.
+- **Claude Code** assisted with the initial schema, guardrails, Express and MCP server, Next.js chat
+  agent, evaluation harness and documentation.
+- **ChatGPT** supplied a proposed search and chat patch covering dish and cuisine matching,
+  dietary filters, tool output visibility and connection handling.
+- **Codex** reviewed and adapted the patch, added search regression tests, implemented swipeable
+  cards, mobile cart, checkout and tracking changes, and assisted with deployment and testing.
+- **Groq** serves the model used for free-text chat at runtime.
+
+### Verification after the redesign
+
+From `server/`, run `npm run build` followed by `node --test search.test.mjs`. The two tests
+passed against an in-memory database and cover Delhi search, prices, diet, allergens, spice,
+preparation time and ETA. A local mobile browser test verified that checkout sent no order before
+confirmation, sent one after confirmation and restored tracking on reload. A fresh browser session
+on the public site verified demo login, filtered cards, cart review, item removal and free-text search.
+The public test stopped before placing an order. The full intent evaluation was not rerun.
+
+### Initial implementation notes
 Notable things Claude Code surfaced or fixed along the way (kept here for transparency, not because the
 brief asked for a diary):
 
