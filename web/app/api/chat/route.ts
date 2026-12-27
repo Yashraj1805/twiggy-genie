@@ -9,7 +9,8 @@ import {
   type ModelMessage,
   type JSONValue,
 } from 'ai';
-import { groq } from '@ai-sdk/groq';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createGroq } from '@ai-sdk/groq';
 import { createMCPClient } from '@ai-sdk/mcp';
 
 export const runtime = 'nodejs';
@@ -157,7 +158,23 @@ export async function POST(req: Request) {
 
   const { messages }: { messages: UIMessage[] } = await req.json();
 
+  const deadline = Date.now() + 50_000;
   const signal = AbortSignal.any([req.signal, AbortSignal.timeout(50_000)]);
+  // Only repeat rejected Groq inference requests. MCP actions are never replayed.
+  const groq = createGroq({
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      if (response.status !== 429 || typeof init?.body !== 'string') return response;
+      const seconds = Number(response.headers.get('retry-after'));
+      const message = await response.clone().text();
+      const hint = /try again in ([0-9.]+)(ms|s)/i.exec(message);
+      const wait = Math.max(seconds * 1000, hint ? Number(hint[1]) * (hint[2] === 'ms' ? 1 : 1000) : 0);
+      if (!Number.isFinite(wait) || wait <= 0 || Date.now() + wait + 5000 >= deadline) return response;
+      await response.body?.cancel();
+      await delay(Math.ceil(wait) + 750, undefined, { signal });
+      return fetch(input, init);
+    },
+  });
   let mcpClient;
   try {
     mcpClient = await createMCPClient({
@@ -244,6 +261,7 @@ export async function POST(req: Request) {
     });
 
     return result.toUIMessageStreamResponse({
+      sendReasoning: false,
       onError: () => 'Connection interrupted. Check your orders before trying again.',
     });
   } catch (err) {
