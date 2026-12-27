@@ -1,5 +1,7 @@
 import {
   streamText,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
   convertToModelMessages,
   stepCountIs,
   isDynamicToolUIPart,
@@ -67,7 +69,8 @@ function compactToolOutput(toolName: string, output: unknown): unknown {
   if (toolName === 'search_restaurants' && structured && typeof structured === 'object' && 'restaurants' in structured) {
     const restaurants = (structured as { restaurants: Array<Record<string, unknown>> }).restaurants;
     return {
-      restaurants: restaurants.map((r) => ({
+      total_restaurants: restaurants.length,
+      restaurants: restaurants.slice(0, 5).map((r) => ({
         id: r.id,
         name: r.name,
         cuisine: r.cuisine,
@@ -205,6 +208,42 @@ export async function POST(req: Request) {
     return closePromise;
   };
 
+  // Fixed discovery chips can render cards directly without a second inference.
+  const latest = messages.at(-1);
+  const part = latest?.parts[0];
+  const chip = latest?.role === 'user' && latest.parts.length === 1 && part?.type === 'text'
+    ? part.text.trim() : '';
+  const filters = chip === 'Spicy under ₹300' ? { min_spice_level: 3, max_dish_price: 299 }
+    : chip === 'Under 30 minutes' ? { max_eta_minutes: 29 } : null;
+  if (filters) {
+    try {
+      const input = { ...filters, open_only: true };
+      const name = 'search_restaurants';
+      const output = await mcpClient.callTool({ name, arguments: input });
+      const rows = (output.structuredContent as { restaurants?: unknown[] } | undefined)?.restaurants;
+      if (output.isError || !Array.isArray(rows)) throw new Error('Search unavailable');
+      const toolCallId = crypto.randomUUID();
+      return createUIMessageStreamResponse({ stream: createUIMessageStream({
+        execute({ writer }) {
+          writer.write({ type: 'start' });
+          writer.write({ type: 'start-step' });
+          writer.write({ type: 'tool-input-available', toolCallId, toolName: name, input });
+          writer.write({ type: 'tool-output-available', toolCallId, output });
+          writer.write({ type: 'text-start', id: 'summary' });
+          writer.write({ type: 'text-delta', id: 'summary', delta: rows.length
+            ? 'Tap + Add to put a dish in your cart.'
+            : 'No open restaurants match those filters right now. Try a different search.' });
+          writer.write({ type: 'text-end', id: 'summary' });
+          writer.write({ type: 'finish-step' });
+          writer.write({ type: 'finish' });
+        },
+      }) });
+    } catch {
+      return new Response('Search unavailable', { status: 502 });
+    } finally {
+      await closeMcpClient();
+    }
+  }
   let tools;
   let modelMessages;
   try {

@@ -129,6 +129,13 @@ export function ChatPanel({ venues, profile, add, saving,
   }
 
   const busyLabel = getBusyLabel(messages, busy, busyElapsedMs);
+  const last = messages.at(-1);
+  const calls = last?.role === 'assistant'
+    ? last.parts.filter(p => isToolUIPart(p) || isDynamicToolUIPart(p)) : [];
+  const searchOnly = calls.length > 0 && calls.every(p => getToolOrDynamicToolName(p) === 'search_restaurants');
+  const hasCards = searchOnly && calls.some(p => p.state === 'output-available' &&
+    (p.output as { structuredContent?: { restaurants?: Venue[] } })?.structuredContent?.restaurants
+      ?.some(v => v.is_open && v.matching_dishes?.some(d => d.diet_ok && d.allergen_safe)));
 
   return (
     <div className="panel chat-panel">
@@ -180,8 +187,9 @@ export function ChatPanel({ venues, profile, add, saving,
         {error && !busy && (
           <div className="msg-row assistant">
             <div className="chat-error-banner">
-              Genie lost its connection before replying. Check your cart or order status before
-              retrying an order — it may already have gone through.
+              {hasCards ? 'Your matches are ready above. Genie couldn’t finish the written reply.'
+                : searchOnly ? 'Search interrupted. Please try searching again.'
+                : 'Genie lost its connection. Check your cart or order status before retrying an order.'}
             </div>
           </div>
         )}
