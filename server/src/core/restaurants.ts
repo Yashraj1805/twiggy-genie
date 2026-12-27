@@ -8,11 +8,29 @@ import type { DishRow, RestaurantRow, UserRow } from './types.js';
 export interface RestaurantSearchFilters {
   city?: string;
   cuisine?: string;
+  /** Free-text dish or cuisine intent, e.g. "chicken", "chicken biryani", "Indian". */
+  query?: string;
   vegOnly?: boolean;
   maxPriceBand?: number;
+  /** Exact dish-level price ceiling in rupees. */
+  maxDishPrice?: number;
+  minSpiceLevel?: number;
+  maxDishPrepMinutes?: number;
   minRating?: number;
   maxEtaMinutes?: number;
   openOnly?: boolean;
+}
+
+export interface MatchingDish {
+  id: string;
+  name: string;
+  veg_type: string;
+  spice_level: number;
+  price: number;
+  prep_minutes: number;
+  rating: number;
+  diet_ok: boolean;
+  allergen_safe: boolean;
 }
 
 export interface RestaurantSearchResult {
@@ -25,10 +43,31 @@ export interface RestaurantSearchResult {
   price_band: number;
   is_open: boolean;
   eta_minutes: number;
+  matching_dishes: MatchingDish[];
 }
 
 function toDishAllergens(dish: DishRow): string[] {
   return JSON.parse(dish.allergens);
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function searchTerms(query: string): string[] {
+  const ignored = new Set(['a', 'an', 'the', 'for', 'two', 'to', 'me', 'some', 'food', 'dish', 'dishes', 'restaurant', 'restaurants', 'please', 'under']);
+  return normalizeSearchText(query).split(/\s+/).filter((term) => term && !ignored.has(term));
+}
+
+function matchesAllTerms(value: string, terms: string[]): boolean {
+  if (terms.length === 0) return true;
+  const normalized = ` ${normalizeSearchText(value)} `;
+  return terms.every((term) => normalized.includes(` ${term} `));
 }
 
 let knownCitiesCache: Map<string, string> | undefined;
@@ -54,54 +93,109 @@ function resolveCity(requested: string | undefined, fallback: string): string {
 export function searchRestaurants(user: UserRow, filters: RestaurantSearchFilters): RestaurantSearchResult[] {
   const city = resolveCity(filters.city, user.city);
 
-  const rows = db
-    .prepare(
-      `SELECT r.*, (SELECT MIN(prep_minutes) FROM dishes d WHERE d.restaurant_id = r.id) AS min_prep
-       FROM restaurants r
-       WHERE r.city = ?`,
-    )
-    .all(city) as unknown as (RestaurantRow & { min_prep: number })[];
-
-  const vegRestaurantIds = filters.vegOnly
-    ? new Set(
-        (
-          db
-            .prepare(
-              `SELECT DISTINCT restaurant_id FROM dishes WHERE veg_type = 'veg' AND restaurant_id IN (
-                 SELECT id FROM restaurants WHERE city = ?
-               )`,
-            )
-            .all(city) as { restaurant_id: string }[]
-        ).map((r) => r.restaurant_id),
-      )
+  // A cuisine filter is a category filter, not an exact string comparison.
+  // If the model incorrectly sends a dish/protein as cuisine ("Chicken"),
+  // reinterpret that value as free text instead of returning a false empty set.
+  const requestedCuisine = filters.cuisine?.trim();
+  const cuisineExists = requestedCuisine
+    ? db
+        .prepare('SELECT 1 FROM restaurants WHERE city = ? AND lower(cuisine) LIKE ? LIMIT 1')
+        .get(city, `%${normalizeSearchText(requestedCuisine)}%`)
     : undefined;
+  const cuisineFilter = cuisineExists ? requestedCuisine : undefined;
+  const query = filters.query?.trim() || (!cuisineFilter ? requestedCuisine : undefined);
+  const terms = query ? searchTerms(query) : [];
+  if (query && !terms.length) return [];
 
+  const rows = db
+    .prepare('SELECT * FROM restaurants WHERE city = ?')
+    .all(city) as unknown as RestaurantRow[];
+
+  const userAllergens = JSON.parse(user.allergens) as string[];
   const results: RestaurantSearchResult[] = [];
-  for (const r of rows) {
-    if (filters.cuisine && r.cuisine.toLowerCase() !== filters.cuisine.toLowerCase()) continue;
-    if (filters.maxPriceBand !== undefined && r.price_band > filters.maxPriceBand) continue;
-    if (filters.minRating !== undefined && r.rating < filters.minRating) continue;
-    if (filters.openOnly && !r.is_open) continue;
-    if (vegRestaurantIds && !vegRestaurantIds.has(r.id)) continue;
 
-    const distanceKm = haversineKm(user.lat, user.lng, r.lat, r.lng);
-    const etaMinutes = deliveryEtaMinutes(r.min_prep, distanceKm);
-    if (filters.maxEtaMinutes !== undefined && etaMinutes > filters.maxEtaMinutes) continue;
+  for (const restaurant of rows) {
+    if (cuisineFilter && !normalizeSearchText(restaurant.cuisine).includes(normalizeSearchText(cuisineFilter))) continue;
+    if (filters.maxPriceBand !== undefined && restaurant.price_band > filters.maxPriceBand) continue;
+    if (filters.minRating !== undefined && restaurant.rating < filters.minRating) continue;
+    if (filters.openOnly && !restaurant.is_open) continue;
+
+    const distanceKm = haversineKm(user.lat, user.lng, restaurant.lat, restaurant.lng);
+    const dishRows = db
+      .prepare('SELECT * FROM dishes WHERE restaurant_id = ?')
+      .all(restaurant.id) as unknown as DishRow[];
+
+    const eligibleDishes = dishRows.filter((dish) => {
+      const dishLike = {
+        veg_type: dish.veg_type,
+        jain_friendly: !!dish.jain_friendly,
+        allergens: toDishAllergens(dish),
+      };
+      if (!dietAllows(user.diet, dishLike) || !allergenSafe(userAllergens, dishLike)) return false;
+      if (filters.vegOnly && dish.veg_type !== 'veg') return false;
+      if (filters.maxDishPrice !== undefined && dish.price > filters.maxDishPrice) return false;
+      if (filters.minSpiceLevel !== undefined && dish.spice_level < filters.minSpiceLevel) return false;
+      if (filters.maxDishPrepMinutes !== undefined && dish.prep_minutes > filters.maxDishPrepMinutes) return false;
+      return true;
+    });
+
+    const matchingDishes = matchesAllTerms(restaurant.cuisine, terms)
+      ? eligibleDishes
+      : eligibleDishes.filter((dish) => matchesAllTerms(dish.name, terms));
+    if (matchingDishes.length === 0) continue;
+
+    const etaByDish = matchingDishes.map((dish) => ({
+      dish,
+      eta: deliveryEtaMinutes(dish.prep_minutes, distanceKm),
+    }));
+    const deliverable = filters.maxEtaMinutes !== undefined
+      ? etaByDish.filter((entry) => entry.eta <= filters.maxEtaMinutes!)
+      : etaByDish;
+    if (deliverable.length === 0) continue;
+
+    const bestEta = Math.min(...deliverable.map((entry) => entry.eta));
+    const dishPreviews = deliverable
+      .sort((a, b) => b.dish.rating - a.dish.rating || a.dish.price - b.dish.price)
+      .slice(0, 3)
+      .map(({ dish }) => {
+        const allergens = toDishAllergens(dish);
+        const dishLike = {
+          veg_type: dish.veg_type,
+          jain_friendly: !!dish.jain_friendly,
+          allergens,
+        };
+        return {
+          id: dish.id,
+          name: dish.name,
+          veg_type: dish.veg_type,
+          spice_level: dish.spice_level,
+          price: dish.price,
+          prep_minutes: dish.prep_minutes,
+          rating: dish.rating,
+          diet_ok: dietAllows(user.diet, dishLike),
+          allergen_safe: allergenSafe(userAllergens, dishLike),
+        };
+      });
 
     results.push({
-      id: r.id,
-      name: r.name,
-      city: r.city,
-      cuisine: r.cuisine,
-      description: sanitizeText(r.description),
-      rating: r.rating,
-      price_band: r.price_band,
-      is_open: !!r.is_open,
-      eta_minutes: etaMinutes,
+      id: restaurant.id,
+      name: restaurant.name,
+      city: restaurant.city,
+      cuisine: restaurant.cuisine,
+      description: sanitizeText(restaurant.description),
+      rating: restaurant.rating,
+      price_band: restaurant.price_band,
+      is_open: !!restaurant.is_open,
+      eta_minutes: bestEta,
+      matching_dishes: dishPreviews,
     });
   }
 
-  results.sort((a, b) => b.rating - a.rating);
+  results.sort((a, b) =>
+    (b.matching_dishes[0]?.rating ?? 0) - (a.matching_dishes[0]?.rating ?? 0) ||
+    b.rating - a.rating ||
+    a.eta_minutes - b.eta_minutes,
+  );
   return results.slice(0, 8);
 }
 
@@ -130,6 +224,7 @@ export interface MenuDish {
 export function getMenu(
   restaurantId: string,
   user: UserRow,
+  query?: string,
 ): { restaurant: ReturnType<typeof getRestaurantRow>; dishes: MenuDish[] } {
   const restaurant = getRestaurantRow(restaurantId);
   const dishRows = db.prepare('SELECT * FROM dishes WHERE restaurant_id = ?').all(restaurantId) as unknown as DishRow[];
@@ -152,14 +247,13 @@ export function getMenu(
     };
   });
 
-  // A full menu can run 25+ dishes; returned verbatim to a tool-calling model
-  // that carries every past tool result forward as context, that alone can
-  // approach a single request's token budget within a couple of turns. Put
-  // dishes the caller can actually order first, then cap the list — the
-  // agent only needs enough options to make a good pick, not the whole menu.
+  const terms = query ? searchTerms(query) : [];
   const MAX_MENU_DISHES = 15;
   const dishes = annotated
     .sort((a, b) => {
+      const aMatches = terms.length > 0 && matchesAllTerms(a.name, terms);
+      const bMatches = terms.length > 0 && matchesAllTerms(b.name, terms);
+      if (aMatches !== bMatches) return aMatches ? -1 : 1;
       const aEligible = a.diet_ok && a.allergen_safe;
       const bEligible = b.diet_ok && b.allergen_safe;
       if (aEligible !== bEligible) return aEligible ? -1 : 1;

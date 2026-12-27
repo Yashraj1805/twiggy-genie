@@ -13,9 +13,6 @@ import { groq } from '@ai-sdk/groq';
 import { createMCPClient } from '@ai-sdk/mcp';
 
 export const runtime = 'nodejs';
-// Vercel Hobby plan's hard ceiling for a serverless function is 60s — a
-// higher value here is accepted at build time but silently clamped at
-// runtime, so there is no real headroom to buy beyond this.
 export const maxDuration = 60;
 
 const SERVER_URL = process.env.TWIGGY_SERVER_URL ?? 'http://localhost:4000';
@@ -46,14 +43,19 @@ Ground rules:
    explain why and offer the next best option instead of retrying the same call.
 7. Default to the user's own city and budget when unstated. Keep replies short and concrete:
    dish, price, restaurant — no filler.
-8. Be efficient: one search_restaurants and one get_menu call is usually enough; widen the
-   search only if that returns nothing workable. Preview as soon as you have one or two matching
-   items rather than continuing to browse. Always reply in words, even mid-turn.
-9. Omit an argument you have no real value for (e.g. leave city unset to use the caller's own) —
-   never invent a placeholder like "user_city".
-10. Keep formatting consistent: plain sentences, or a short bullet list with **bold** labels
-    (Restaurant, Item, Total, ETA, Order ID) for a cart/preview/order summary. No emoji, no
-    exclamation marks.`;
+8. For food-item searches, pass a concise item phrase in search_restaurants.query (for example
+   "chicken" or "chicken biryani"), not a protein as cuisine. Use cuisine for a cuisine category.
+   Pass max_dish_price for an exact rupee ceiling, min_spice_level for "spicy", and
+   max_eta_minutes for delivery-time constraints. Search results include matching_dishes; pass
+   the selected dish phrase to get_menu.query so it is included in the returned menu.
+9. A multi-word dish search must match one dish name. If it returns no results in the user's city,
+   say that exact item is unavailable there; do not silently search another city or invent stock.
+   Offer a real matching alternative from the returned local results.
+10. Be efficient: one search_restaurants and one get_menu call is usually enough. Widen only when
+    the first search is genuinely too narrow. Preview as soon as you have one or two matching items.
+11. Omit arguments you do not know; never invent placeholders such as "user_city".
+12. Keep formatting consistent: plain sentences, or a short bullet list with **bold** labels
+    (Restaurant, Item, Total, ETA, Order ID). No emoji, no exclamation marks.`;
 
 function compactToolOutput(toolName: string, output: unknown): unknown {
   const structured =
@@ -63,7 +65,27 @@ function compactToolOutput(toolName: string, output: unknown): unknown {
 
   if (toolName === 'search_restaurants' && structured && typeof structured === 'object' && 'restaurants' in structured) {
     const restaurants = (structured as { restaurants: Array<Record<string, unknown>> }).restaurants;
-    return { restaurants: restaurants.map((r) => ({ id: r.id, name: r.name, price_band: r.price_band, rating: r.rating })) };
+    return {
+      restaurants: restaurants.map((r) => ({
+        id: r.id,
+        name: r.name,
+        cuisine: r.cuisine,
+        rating: r.rating,
+        eta_minutes: r.eta_minutes,
+        matching_dishes: Array.isArray(r.matching_dishes)
+          ? r.matching_dishes.slice(0, 3).map((d: Record<string, unknown>) => ({
+              id: d.id,
+              name: d.name,
+              price: d.price,
+              spice_level: d.spice_level,
+              prep_minutes: d.prep_minutes,
+              rating: d.rating,
+              diet_ok: d.diet_ok,
+              allergen_safe: d.allergen_safe,
+            }))
+          : [],
+      })),
+    };
   }
   if (toolName === 'get_menu' && structured && typeof structured === 'object' && 'dishes' in structured) {
     const { restaurant, dishes } = structured as {
@@ -72,21 +94,18 @@ function compactToolOutput(toolName: string, output: unknown): unknown {
     };
     return {
       restaurant: restaurant ? { id: restaurant.id, name: restaurant.name } : undefined,
-      dishes: dishes.map((d) => ({ id: d.id, name: d.name, price: d.price, diet_ok: d.diet_ok, allergen_safe: d.allergen_safe })),
+      dishes: dishes.map((d) => ({
+        id: d.id,
+        name: d.name,
+        price: d.price,
+        diet_ok: d.diet_ok,
+        allergen_safe: d.allergen_safe,
+      })),
     };
   }
   return structured;
 }
 
-/**
- * Every step of a multi-tool turn re-sends the whole message history to the
- * model, and Groq's free tier caps a single request at 8,000 tokens total —
- * an account-wide limit shared by every model this key can reach, so there
- * is no bigger model to fall back to. Tool results from turns before the
- * current one are kept (so "the dosa we found earlier" still resolves) but
- * shrunk to their essentials, since the model already acted on the full
- * version when it mattered.
- */
 function pruneOlderTurns(messages: UIMessage[]): UIMessage[] {
   let lastUserIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -111,15 +130,6 @@ function pruneOlderTurns(messages: UIMessage[]): UIMessage[] {
   });
 }
 
-/**
- * `openai/gpt-oss-20b` is a reasoning model: each step's assistant message
- * carries its reasoning trace, and that trace plus every tool result gets
- * re-sent on every later step within the same turn. pruneOlderTurns only
- * ever sees turns that already finished, so a single long turn (several
- * tool calls deep) can still blow past the 8,000-token cap on its own.
- * Strip reasoning and compact tool outputs on every step, not just across
- * turns.
- */
 function compactModelMessages(messages: ModelMessage[]): ModelMessage[] {
   return messages.map((message) => {
     if (message.role === 'assistant' && Array.isArray(message.content)) {
@@ -143,12 +153,11 @@ function compactModelMessages(messages: ModelMessage[]): ModelMessage[] {
 
 export async function POST(req: Request) {
   const auth = req.headers.get('authorization');
-  if (!auth) {
-    return new Response('Unauthorized: no bearer token', { status: 401 });
-  }
+  if (!auth) return new Response('Unauthorized: no bearer token', { status: 401 });
 
   const { messages }: { messages: UIMessage[] } = await req.json();
 
+  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(50_000)]);
   let mcpClient;
   try {
     mcpClient = await createMCPClient({
@@ -156,57 +165,90 @@ export async function POST(req: Request) {
         type: 'http',
         url: `${SERVER_URL}/mcp`,
         headers: { Authorization: auth },
+        fetch: (input, init) => fetch(input, {
+          ...init,
+          signal: init?.method === 'DELETE'
+            ? AbortSignal.timeout(2500)
+            : init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+        }),
       },
     });
   } catch (err) {
     console.error('createMCPClient failed', err);
-    return new Response(`Failed to connect to Twiggy MCP server at ${SERVER_URL}/mcp: ${(err as Error).message}`, { status: 502 });
+    return new Response('Genie could not connect to the ordering service. Please try again.', { status: 502 });
   }
 
-  const tools = await mcpClient.tools();
-  const modelMessages = await convertToModelMessages(pruneOlderTurns(messages), { tools });
+  let closePromise: Promise<void> | undefined;
+  const closeMcpClient = () => {
+    if (!closePromise) {
+      closePromise = mcpClient.close().catch((err) => {
+        console.error('MCP client close failed', err);
+      });
+    }
+    return closePromise;
+  };
 
-  const result = streamText({
-    model: groq(MODEL),
-    system: SYSTEM_PROMPT,
-    messages: modelMessages,
-    tools,
-    stopWhen: stepCountIs(10),
-    prepareStep: ({ messages }) => ({ messages: compactModelMessages(messages) }),
-    // This small model occasionally mangles a tool call: running a real tool
-    // name together with trailing commentary ("get_menucommentary"), or
-    // cutting its JSON arguments short. Groq rejects both as a hard,
-    // non-retryable error. Try a cheap local repair before giving up.
-    repairToolCall: async ({ toolCall, tools: availableTools }) => {
-      const validNames = Object.keys(availableTools);
-      if (!validNames.includes(toolCall.toolName)) {
-        const match = validNames.find((name) => toolCall.toolName.startsWith(name));
-        return match ? { ...toolCall, toolName: match } : null;
-      }
-      if (typeof toolCall.input === 'string') {
-        const lastBrace = toolCall.input.lastIndexOf('}');
-        if (lastBrace !== -1) {
-          const candidate = toolCall.input.slice(0, lastBrace + 1);
-          try {
-            JSON.parse(candidate);
-            return { ...toolCall, input: candidate };
-          } catch {
-            return null;
+  let tools;
+  let modelMessages;
+  try {
+    tools = await mcpClient.tools();
+    modelMessages = await convertToModelMessages(pruneOlderTurns(messages), { tools });
+  } catch (err) {
+    console.error('MCP tool discovery or message conversion failed', err);
+    await closeMcpClient();
+    return new Response('Genie could not prepare the ordering tools. Please try again.', { status: 502 });
+  }
+
+  const finish = async () => {
+    signal.removeEventListener('abort', finish);
+    await closeMcpClient();
+  };
+  signal.addEventListener('abort', finish, { once: true });
+
+  try {
+    signal.throwIfAborted();
+    const result = streamText({
+      model: groq(MODEL),
+      system: SYSTEM_PROMPT,
+      messages: modelMessages,
+      tools,
+      abortSignal: signal,
+      maxRetries: 0,
+      stopWhen: stepCountIs(8),
+      prepareStep: ({ messages }) => ({ messages: compactModelMessages(messages) }),
+      repairToolCall: async ({ toolCall, tools: availableTools }) => {
+        const validNames = Object.keys(availableTools);
+        if (!validNames.includes(toolCall.toolName)) {
+          const match = validNames.find((name) => toolCall.toolName.startsWith(name));
+          return match ? { ...toolCall, toolName: match } : null;
+        }
+        if (typeof toolCall.input === 'string') {
+          const lastBrace = toolCall.input.lastIndexOf('}');
+          if (lastBrace !== -1) {
+            const candidate = toolCall.input.slice(0, lastBrace + 1);
+            try {
+              JSON.parse(candidate);
+              return { ...toolCall, input: candidate };
+            } catch {
+              return null;
+            }
           }
         }
-      }
-      return null;
-    },
-    onFinish: async () => {
-      await mcpClient.close();
-    },
-    onError: async (event) => {
-      console.error('streamText error', event.error);
-      await mcpClient.close();
-    },
-  });
+        return null;
+      },
+      onFinish: finish,
+      onError: async (event) => {
+        console.error('streamText error', event.error);
+        await finish();
+      },
+    });
 
-  return result.toUIMessageStreamResponse({
-    onError: (err) => (err instanceof Error ? err.message : String(err)),
-  });
+    return result.toUIMessageStreamResponse({
+      onError: () => 'Connection interrupted. Check your orders before trying again.',
+    });
+  } catch (err) {
+    console.error('Unable to start Genie response stream', err);
+    await finish();
+    return new Response('Genie could not start a response. Please try again.', { status: 502 });
+  }
 }

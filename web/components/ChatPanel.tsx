@@ -5,16 +5,6 @@ import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, isDynamicToolUIPart, isToolUIPart, getToolOrDynamicToolName } from 'ai';
 import { GenieMark } from '@/components/icons';
 
-function summarizeToolOutput(output: unknown): unknown {
-  if (output && typeof output === 'object' && 'structuredContent' in output) {
-    return (output as { structuredContent: unknown }).structuredContent;
-  }
-  return output;
-}
-
-// Genie's replies use light markdown (bold, the occasional link) but never
-// anything structural — a tiny inline parser is enough and skips pulling in
-// a full markdown renderer for a chat bubble.
 function renderInlineMarkdown(text: string) {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return parts.map((part, i) => {
@@ -45,11 +35,6 @@ const TOOL_LABELS: Record<string, string> = {
 
 type ChatMessage = ReturnType<typeof useChat>['messages'][number];
 
-// A Groq tool call round-trips to Railway fast enough that the "Calling X…"
-// state is usually invisible — almost all of a 30-40s turn is model
-// generation time between calls, not tool execution. So the label falls back
-// to a message that escalates with elapsed time, since a flat "Thinking…"
-// for 30+ seconds reads as stuck, especially mid-demo.
 function getBusyLabel(messages: ChatMessage[], busy: boolean, elapsedMs: number): string | null {
   if (!busy) return null;
   const last = messages[messages.length - 1];
@@ -95,9 +80,7 @@ export function ChatPanel({
   const wasBusy = useRef(false);
   useEffect(() => {
     const busy = status === 'submitted' || status === 'streaming';
-    if (wasBusy.current && !busy) {
-      onCartChanged();
-    }
+    if (wasBusy.current && !busy) onCartChanged();
     wasBusy.current = busy;
   }, [status, onCartChanged]);
 
@@ -176,26 +159,11 @@ export function ChatPanel({
                   </div>
                 );
               }
-              if (isDynamicToolUIPart(part) || isToolUIPart(part)) {
-                const name = getToolOrDynamicToolName(part);
-                return (
-                  <div className="msg-row assistant" key={i}>
-                    <div className="tool-trace">
-                      <span className="tool-name">
-                        <span className="tool-dot" />
-                        {name}
-                      </span>
-                      {part.input != null && Object.keys(part.input as object).length > 0 && (
-                        <pre>{JSON.stringify(part.input, null, 1)}</pre>
-                      )}
-                      {part.state === 'output-available' && (
-                        <pre>→ {JSON.stringify(summarizeToolOutput(part.output), null, 1)}</pre>
-                      )}
-                      {part.state === 'output-error' && <pre>error: {part.errorText}</pre>}
-                    </div>
-                  </div>
-                );
-              }
+
+              // MCP calls and their raw JSON outputs are implementation details.
+              // Keep them available to the agent, but never render them as chat messages.
+              if (isDynamicToolUIPart(part) || isToolUIPart(part)) return null;
+
               return null;
             })}
           </div>
@@ -215,8 +183,8 @@ export function ChatPanel({
         {error && !busy && (
           <div className="msg-row assistant">
             <div className="chat-error-banner">
-              Connection lost before Genie could reply. If you were placing an order, check your
-              cart or order status below — it may have already gone through.
+              Genie lost its connection before replying. Check your cart or order status before
+              retrying an order — it may already have gone through.
             </div>
           </div>
         )}
