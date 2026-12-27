@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { orderStreamUrl } from '@/lib/api';
+import { getOrder } from '@/lib/api';
 
 const STAGES = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 
@@ -20,15 +20,22 @@ export function OrderTracker({ token, orderId }: { token: string; orderId: strin
       setData(null);
       return;
     }
-    const es = new EventSource(orderStreamUrl(orderId, token));
-    es.onmessage = (ev) => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const id = orderId;
+    async function poll() {
       try {
-        setData(JSON.parse(ev.data));
+        const { order } = await getOrder(token, id);
+        if (!active) return;
+        setData(order);
+        if (['DELIVERED', 'CANCELLED'].includes(order.status)) return;
       } catch {
-        // ignore malformed event
+        // Retry only this read. Never repeat a checkout request.
       }
-    };
-    return () => es.close();
+      if (active) timer = setTimeout(poll, 4000);
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
   }, [orderId, token]);
 
   if (!orderId) return null;
@@ -39,7 +46,7 @@ export function OrderTracker({ token, orderId }: { token: string; orderId: strin
   return (
     <div className="panel">
       <div className="panel-header">
-        <span>Live order</span>
+        <span>Latest order</span>
         {data && <span className="money panel-header-sub">ETA {data.eta_minutes} min</span>}
       </div>
       <div className="order-tracker">

@@ -53,11 +53,12 @@ function getBusyLabel(messages: ChatMessage[], busy: boolean, elapsedMs: number)
   return 'Thinking…';
 }
 
-export function ChatPanel({ venues, profile, add, saving,
+export function ChatPanel({ onBusy, venues, profile, add, saving,
   token,
   onCartChanged,
   onOrderPlaced,
 }: {
+  onBusy: (busy: boolean) => void;
   venues: Venue[];
   profile: Profile | null;
   add: (id: string) => void;
@@ -70,7 +71,7 @@ export function ChatPanel({ venues, profile, add, saving,
   const historyRef = useRef<HTMLDivElement>(null);
   const seenOrderIds = useRef(new Set<string>());
 
-  const { messages, sendMessage, status, error } = useChat({
+  const { messages, setMessages, sendMessage, status, error } = useChat({
     transport: new DefaultChatTransport({
       api: '/api/chat',
       headers: () => ({ Authorization: `Bearer ${token}` }),
@@ -85,6 +86,7 @@ export function ChatPanel({ venues, profile, add, saving,
   }, [status, onCartChanged]);
 
   const busy = status === 'submitted' || status === 'streaming';
+  useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
   const busyStartRef = useRef<number | null>(null);
   const [busyElapsedMs, setBusyElapsedMs] = useState(0);
   useEffect(() => {
@@ -197,6 +199,7 @@ export function ChatPanel({ venues, profile, add, saving,
 
       {messages.length > 0 && (
         <div className="hint-chips">
+          <button className="hint-chip" disabled={busy || saving} onClick={() => {setMessages([]); setInput('');}}>New chat</button>
           {(messages.at(-1)?.parts.some(p => (isToolUIPart(p) || isDynamicToolUIPart(p)) && getToolOrDynamicToolName(p) === 'search_restaurants') ? ['Cheaper options', 'Faster delivery', 'More like these', 'View cart'] : SUGGESTIONS).map((s) => (
             <button key={s} className="hint-chip" onClick={() => handleSend(s)} disabled={busy || saving}>
               {s}

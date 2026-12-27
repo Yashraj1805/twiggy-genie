@@ -1010,3 +1010,9 @@ a {
  .close-cart {color:var(--brand-dark);background:transparent;border:0;font-weight:600;padding:10px}
 }
 @media(prefers-reduced-motion:reduce){.art img{transition:none}}
+.review-btn {background:#bf3919;color:white;min-height:46px;border:0;border-radius:14px;font-weight:600;flex-shrink:0}
+.review-btn:disabled {opacity:.6}
+.review {width:min(420px,92vw);border:0;background:var(--panel);color:var(--ink);border-radius:22px;padding:24px}
+.review::backdrop {background:#24150985}
+.review button {width:100%;margin-top:12px}
+.review p {font-size:15px;line-height:1.5}

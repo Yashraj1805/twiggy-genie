@@ -140,3 +140,20 @@ export function changeCart(token: string, action: 'add' | 'remove', id: string) 
     token,
   );
 }
+
+export type Review =
+  | { status: 'needs_confirmation'; total: number; threshold: number }
+  | { status: 'ok'; total: number; confirmation_id: string; restaurant_id: string;
+      items: OrderView['items']; eta_minutes: number };
+
+export function reviewCart(token: string, acknowledge: boolean) {
+  return request<Review>('/api/orders/preview', {
+    method: 'POST', body: JSON.stringify({ acknowledge_budget: acknowledge }),
+  }, token);
+}
+
+export function confirmCart(token: string, confirmation_id: string) {
+  return request<{ order: OrderView }>('/api/orders', {
+    method: 'POST', body: JSON.stringify({ confirmation_id }),
+  }, token);
+}

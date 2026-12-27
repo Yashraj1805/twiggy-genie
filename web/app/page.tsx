@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AuthScreen } from '@/components/AuthScreen';
+import { Checkout } from '@/components/Checkout';
+import { listOrders } from '@/lib/api';
 import { ChatPanel } from '@/components/ChatPanel';
 import { CartPanel } from '@/components/CartPanel';
 import { OrderTracker } from '@/components/OrderTracker';
@@ -51,6 +53,15 @@ export default function Home() {
   const [venues, setVenues] = useState<Venue[]>([]);
   const [cart, setCart] = useState<Cart | null>(null);
   const [open, setOpen] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    listOrders(token).then(({orders}) => {
+      if (active && orders.length) setCurrentOrderId(id => id ?? orders[0].id);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [token, cartVersion]);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   useEffect(() => {
@@ -116,7 +127,7 @@ export default function Home() {
       </div>
 
       <div className="main-grid">
-        <ChatPanel venues={venues} profile={profile} saving={saving} add={id => update('add', id)} token={token} onCartChanged={bumpCart} onOrderPlaced={setCurrentOrderId} />
+        <ChatPanel onBusy={setChatBusy} venues={venues} profile={profile} saving={saving} add={id => update('add', id)} token={token} onCartChanged={bumpCart} onOrderPlaced={setCurrentOrderId} />
         {notice && <div role="status" className="toast">{notice}</div>}
         <button className="cart-tab" onClick={() => setOpen(true)}>
           {cart?.items.length ? 'View cart · ₹'+cart.subtotal : 'Cart & orders'} ↑
@@ -124,8 +135,10 @@ export default function Home() {
         {open && <button className="shade" aria-label="Close cart" onClick={() => setOpen(false)}/>}
         <div className={'sidebar'+(open ? ' expanded' : '')}>
           <button className="close-cart" onClick={() => setOpen(false)}>Back to chat ↓</button>
-          <CartPanel cart={cart} saving={saving} remove={id => update('remove', id)} />
-          <OrderTracker token={token} orderId={currentOrderId} />
+          <CartPanel cart={cart} saving={saving || chatBusy} remove={id => update('remove', id)} />
+          {cart && cart.items.length > 0 && <Checkout token={token} cart={cart} disabled={saving || chatBusy}
+            refresh={bumpCart} placed={id => { setCurrentOrderId(id); setCart(null); setNotice('Order placed'); }} />}
+          <OrderTracker key={currentOrderId} token={token} orderId={currentOrderId} />
         </div>
       </div>
     </div>
