@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, isDynamicToolUIPart, isToolUIPart, getToolOrDynamicToolName } from 'ai';
-import { GenieMark } from '@/components/icons';
+import { DishRail } from './DishRail';
+import type { Venue, Profile } from '@/lib/api';
 
 function renderInlineMarkdown(text: string) {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
@@ -15,12 +16,7 @@ function renderInlineMarkdown(text: string) {
   });
 }
 
-const SUGGESTIONS = [
-  'Order something spicy under ₹300 that arrives in 30 minutes',
-  'Get me a light lunch',
-  'Chicken biryani for two',
-  'Track my last order',
-];
+const SUGGESTIONS = ['Spicy under ₹300', 'Light lunch', 'Under 30 minutes', 'Track my last order'];
 
 const TOOL_LABELS: Record<string, string> = {
   search_restaurants: 'Searching restaurants…',
@@ -57,11 +53,15 @@ function getBusyLabel(messages: ChatMessage[], busy: boolean, elapsedMs: number)
   return 'Thinking…';
 }
 
-export function ChatPanel({
+export function ChatPanel({ venues, profile, add, saving,
   token,
   onCartChanged,
   onOrderPlaced,
 }: {
+  venues: Venue[];
+  profile: Profile | null;
+  add: (id: string) => void;
+  saving: boolean;
   token: string;
   onCartChanged: () => void;
   onOrderPlaced: (orderId: string) => void;
@@ -123,7 +123,7 @@ export function ChatPanel({
   }, [messages, status]);
 
   function handleSend(text: string) {
-    if (!text.trim()) return;
+    if (busy || saving || !text.trim()) return;
     sendMessage({ text });
     setInput('');
   }
@@ -134,19 +134,14 @@ export function ChatPanel({
     <div className="panel chat-panel">
       <div className="chat-history" ref={historyRef}>
         {messages.length === 0 && (
-          <div className="chat-empty-state">
-            <div className="chat-empty-mark">
-              <GenieMark />
-            </div>
-            <h2>What are you craving?</h2>
-            <p>Diet, allergens and budget already come from your profile — just tell Genie what you want.</p>
-            <div className="empty-suggestions">
-              {SUGGESTIONS.map((s) => (
-                <button key={s} className="suggestion-card" onClick={() => handleSend(s)}>
-                  {s}
-                </button>
-              ))}
-            </div>
+          <div className="welcome">
+            <div className="eyebrow">✦  {profile?.name && !profile.name.startsWith('Eval User') ? 'Hello, '+profile.name.split(' ')[0] : 'Your food concierge'}</div>
+            <h2>What are you <em>craving?</em></h2>
+            <p>Tell me a dish, a budget or just your mood.</p>
+            <div className="moods">{SUGGESTIONS.map(s =>
+              <button className="hint-chip" key={s} disabled={saving} onClick={() => handleSend(s)}>{s}</button>
+            )}</div>
+            <DishRail title="Picks near you" venues={venues} add={add} disabled={saving}/>
           </div>
         )}
         {messages.map((message) => (
@@ -160,10 +155,12 @@ export function ChatPanel({
                 );
               }
 
-              // MCP calls and their raw JSON outputs are implementation details.
-              // Keep them available to the agent, but never render them as chat messages.
-              if (isDynamicToolUIPart(part) || isToolUIPart(part)) return null;
-
+              if ((isDynamicToolUIPart(part) || isToolUIPart(part)) &&
+                part.state === 'output-available' && getToolOrDynamicToolName(part) === 'search_restaurants') {
+                const result = part.output as { structuredContent?: { restaurants?: Venue[] } };
+                const matches = result?.structuredContent?.restaurants;
+                if (Array.isArray(matches)) return <DishRail key={i} title="Your matches" venues={matches} add={add} disabled={busy || saving}/>;
+              }
               return null;
             })}
           </div>
@@ -192,8 +189,8 @@ export function ChatPanel({
 
       {messages.length > 0 && (
         <div className="hint-chips">
-          {SUGGESTIONS.map((s) => (
-            <button key={s} className="hint-chip" onClick={() => handleSend(s)} disabled={busy}>
+          {(messages.at(-1)?.parts.some(p => (isToolUIPart(p) || isDynamicToolUIPart(p)) && getToolOrDynamicToolName(p) === 'search_restaurants') ? ['Cheaper options', 'Faster delivery', 'More like these', 'View cart'] : SUGGESTIONS).map((s) => (
+            <button key={s} className="hint-chip" onClick={() => handleSend(s)} disabled={busy || saving}>
               {s}
             </button>
           ))}
@@ -210,10 +207,10 @@ export function ChatPanel({
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask Genie for something to eat…"
-          disabled={busy}
+          placeholder="Ask Genie…"
+          disabled={busy || saving}
         />
-        <button className="send-btn" type="submit" disabled={busy || !input.trim()}>
+        <button className="send-btn" type="submit" disabled={busy || saving || !input.trim()}>
           Send
         </button>
       </form>

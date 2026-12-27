@@ -947,3 +947,66 @@ a {
     height: 18px;
   }
 }
+
+/* Menu discovery */
+.main-grid {grid-template-columns:minmax(0,1fr) 305px}
+.chat-panel,.chat-history,.chat-history>div {min-width:0}
+.chat-history {padding:24px 28px}
+.chat-history>div {flex-shrink:0}
+.welcome {margin:auto 0}
+.eyebrow {font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#ba421d}
+.welcome h2 {font-size:clamp(30px,3vw,46px);margin:8px 0}
+.welcome em {color:var(--brand-dark)}
+.welcome p {margin:0;color:var(--ink-muted)}
+.moods {display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 24px}
+.moods button {color:#513a29;background:#fff6ec}
+.pick-title,.dish-copy div {display:flex;align-items:center;gap:8px}
+.pick-title h3 {margin-right:auto;font-size:20px}
+.pick-title span,.dish-copy small {font-size:12px;color:#716253}
+.pick-title button,.remove {border:1px solid var(--border);background:white;border-radius:50%;width:36px;height:36px;color:var(--ink);font-size:18px}
+.pick-title button:hover,.remove:hover {background:var(--brand-soft)}
+.rail {display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:12px 0;cursor:grab;user-select:none;overscroll-behavior-x:contain}
+.rail:active {cursor:grabbing}
+.dish {scroll-snap-align:start;flex:0 0 236px;border:1px solid var(--border);border-radius:20px;background:white;overflow:hidden;box-shadow:0 4px 8px #6d351009}
+.art {height:128px;position:relative;display:grid;place-items:center}
+.tint0 {background:#ffdfc4}
+.tint1 {background:#e2eccf}
+.tint2 {background:#ffedba}
+.tint3 {background:#ebdffc}
+.art img {height:120px;filter:drop-shadow(0 8px 6px #57331822);transition:transform .25s}
+.dish:hover img {transform:translateY(-3px) rotate(-4deg)}
+.art small {position:absolute;top:10px;left:10px;background:#fffef6ed;color:#325439;padding:4px 8px;border-radius:10px;font-weight:700;font-size:12px}
+.dish-copy {padding:12px 14px}
+.dish-copy strong {display:block;min-height:46px;line-height:20px;margin-top:4px;font-size:15px}
+.dish-copy i {display:inline-block;width:10px;height:10px;border-radius:3px;border:1px solid currentColor;color:#b33e21;background:currentColor;box-shadow:inset 0 0 0 2px white;margin-right:6px}
+.dish-copy .veg {color:#30834c}
+.dish-copy div {justify-content:space-between}
+.dish-copy button,.cart-tab {background:#c53b18;color:white;font-weight:600;border-radius:12px;padding:10px 16px;border:0}
+.dish-copy button:hover {background:#9b3115}
+.dish-copy button:disabled {opacity:.6}
+.toast {position:fixed;z-index:50;bottom:90px;left:50%;transform:translateX(-50%);padding:12px 20px;background:#30251b;color:white;border-radius:16px;width:max-content;max-width:90vw}
+.cart-tab,.close-cart,.shade {display:none}
+.sidebar {min-width:0;max-height:calc(100dvh - 112px);overflow:auto}
+.sidebar .panel {flex-shrink:0}
+.chat-panel .hint-chips {flex-wrap:nowrap;overflow:auto;scrollbar-width:none;padding-top:6px}
+.chat-panel .hint-chip {flex-shrink:0}
+@media(max-width:860px){
+ .main-grid {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:8px;padding:8px 10px max(8px,env(safe-area-inset-bottom))}
+ .app-shell {height:100dvh;min-height:0}
+ .main-grid,.chat-panel,.chat-history {min-height:0}
+ .chat-panel {height:100%}
+ .chat-history {padding:16px}
+ .chat-input-row {padding:10px}
+ .chat-input-row input {min-width:0;font-size:16px}
+ .moods {margin:14px 0;gap:6px}
+ .moods button {padding:7px 10px;min-height:36px}
+ .welcome p {font-size:14px}
+ .dish {flex-basis:min(242px,84%)}
+ .sidebar {display:none}
+ .cart-tab,.close-cart,.shade {display:block}
+ .cart-tab {background:#31251c;min-height:44px}
+ .shade {position:fixed;inset:0;background:#27160666;z-index:30;border:0}
+ .sidebar.expanded {display:flex;position:fixed;inset:auto 0 0;background:var(--bg);border-radius:22px 22px 0 0;z-index:31;padding:18px 16px 32px;max-height:80dvh}
+ .close-cart {color:var(--brand-dark);background:transparent;border:0;font-weight:600;padding:10px}
+}
+@media(prefers-reduced-motion:reduce){.art img{transition:none}}

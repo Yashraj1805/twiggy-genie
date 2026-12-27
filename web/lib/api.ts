@@ -114,3 +114,29 @@ export function orderStreamUrl(orderId: string, token: string): string {
 }
 
 export { SERVER_URL };
+
+export interface PickDish {
+  id: string;
+  name: string;
+  price: number;
+  rating: number;
+  veg_type: string;
+  spice_level: number;
+  diet_ok: boolean;
+  allergen_safe: boolean;
+}
+export interface Venue {
+  name: string;
+  is_open: boolean;
+  matching_dishes: PickDish[];
+}
+export function discover(token: string) {
+  return request<{ restaurants: Venue[] }>('/api/restaurants?open_only=true', {}, token);
+}
+export function changeCart(token: string, action: 'add' | 'remove', id: string) {
+  return request<{ cart: Cart }>(
+    action === 'add' ? '/api/cart/items' : '/api/cart/items/' + encodeURIComponent(id),
+    action === 'add' ? { method: 'POST', body: JSON.stringify({ dish_id: id, qty: 1 }) } : { method: 'DELETE' },
+    token,
+  );
+}

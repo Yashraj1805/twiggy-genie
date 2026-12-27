@@ -5,7 +5,7 @@ import { AuthScreen } from '@/components/AuthScreen';
 import { ChatPanel } from '@/components/ChatPanel';
 import { CartPanel } from '@/components/CartPanel';
 import { OrderTracker } from '@/components/OrderTracker';
-import { getProfile, type Profile } from '@/lib/api';
+import { discover, changeCart, getCart, type Cart, type Venue, getProfile, type Profile } from '@/lib/api';
 import { clearToken, getToken, setToken } from '@/lib/session';
 import { GenieMark } from '@/components/icons';
 
@@ -48,6 +48,46 @@ export default function Home() {
 
   const bumpCart = useCallback(() => setCartVersion((v) => v + 1), []);
 
+  const [venues, setVenues] = useState<Venue[]>([]);
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    setVenues([]); setCart(null); setOpen(false); setNotice('');
+    if (!token) return;
+    let active = true;
+    discover(token).then(r => { if (active) setVenues(r.restaurants); }).catch(() => {});
+    return () => { active = false; };
+  }, [token]);
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    getCart(token).then(r => { if (active) setCart(r.cart); }).catch(() => {
+      if (active) setNotice('Cart unavailable. Refresh to check your items.');
+    });
+    return () => { active = false; };
+  }, [token, cartVersion]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  async function update(action: 'add' | 'remove', id: string) {
+    if (!token || saving) return;
+    setSaving(true);
+    try {
+      const result = await changeCart(token, action, id);
+      setCart(result.cart);
+      setNotice(action === 'add' ? 'Added to cart' : 'Item removed');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Check your cart before retrying.');
+    } finally {
+      bumpCart();
+      setSaving(false);
+    }
+  }
+
   if (!ready) return null;
 
   if (!token) {
@@ -66,20 +106,25 @@ export default function Home() {
         <div className="profile-pill">
           {profile && (
             <span>
-              {profile.name} · {profile.city} · {profile.diet}
-              {profile.allergens.length > 0 ? ` · avoids ${profile.allergens.join(', ')}` : ''}
+              {profile.city} · {profile.diet === 'nonveg' ? 'Non-veg' : profile.diet}
             </span>
           )}
-          <button className="logout-btn" onClick={handleLogout}>
+          <button className="logout-btn" disabled={saving} onClick={handleLogout}>
             Log out
           </button>
         </div>
       </div>
 
       <div className="main-grid">
-        <ChatPanel token={token} onCartChanged={bumpCart} onOrderPlaced={setCurrentOrderId} />
-        <div className="sidebar">
-          <CartPanel token={token} refreshKey={cartVersion} />
+        <ChatPanel venues={venues} profile={profile} saving={saving} add={id => update('add', id)} token={token} onCartChanged={bumpCart} onOrderPlaced={setCurrentOrderId} />
+        {notice && <div role="status" className="toast">{notice}</div>}
+        <button className="cart-tab" onClick={() => setOpen(true)}>
+          {cart?.items.length ? 'View cart · ₹'+cart.subtotal : 'Cart & orders'} ↑
+        </button>
+        {open && <button className="shade" aria-label="Close cart" onClick={() => setOpen(false)}/>}
+        <div className={'sidebar'+(open ? ' expanded' : '')}>
+          <button className="close-cart" onClick={() => setOpen(false)}>Back to chat ↓</button>
+          <CartPanel cart={cart} saving={saving} remove={id => update('remove', id)} />
           <OrderTracker token={token} orderId={currentOrderId} />
         </div>
       </div>

@@ -1,26 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { getCart, type Cart } from '@/lib/api';
+import type { Cart } from '@/lib/api';
 import { BagIcon } from '@/components/icons';
 
-export function CartPanel({ token, refreshKey }: { token: string; refreshKey: number }) {
-  const [cart, setCart] = useState<Cart | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    getCart(token)
-      .then(({ cart }) => {
-        if (!cancelled) setCart(cart);
-      })
-      .catch(() => {
-        if (!cancelled) setCart(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [token, refreshKey]);
-
+export function CartPanel({ cart, saving, remove }: {
+  cart: Cart | null; saving: boolean; remove: (id: string) => void;
+}) {
   return (
     <div className="panel">
       <div className="panel-header">
@@ -31,7 +16,7 @@ export function CartPanel({ token, refreshKey }: { token: string; refreshKey: nu
         {!cart || cart.items.length === 0 ? (
           <div className="cart-empty">
             <BagIcon />
-            <span>Nothing in the cart yet — ask Genie for something to eat.</span>
+            <span>Tap + Add on a dish to start your cart.</span>
           </div>
         ) : (
           cart.items.map((item) => (
@@ -40,6 +25,7 @@ export function CartPanel({ token, refreshKey }: { token: string; refreshKey: nu
                 {item.name} <span className="qty">×{item.qty}</span>
               </span>
               <span className="money">₹{item.line_total}</span>
+              <button className="remove" disabled={saving} aria-label={'Remove '+item.name} onClick={() => remove(item.id)}>×</button>
             </div>
           ))
         )}

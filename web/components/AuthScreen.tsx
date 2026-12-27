@@ -9,19 +9,20 @@ const DIETS = ['veg', 'nonveg', 'jain', 'eggetarian'];
 const ALLERGEN_OPTIONS = ['peanut', 'tree_nut', 'dairy', 'egg', 'gluten', 'soy', 'shellfish'];
 
 const QUICK_STARTS = [
+  { label: 'Non-veg · Delhi', diet: 'nonveg', allergens: [], city: 'Delhi' },
   { label: 'Veg · no peanuts · Bengaluru', diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' },
   { label: 'Jain · Mumbai', diet: 'jain', allergens: [], city: 'Mumbai' },
   { label: 'Non-veg · no shellfish · Chennai', diet: 'nonveg', allergens: ['shellfish'], city: 'Chennai' },
 ];
 
 const FEATURES = [
-  { icon: BoltIcon, title: 'Visible tool calls', body: 'Every search, cart edit and order step shows up as it happens.' },
-  { icon: ShieldIcon, title: 'Guardrailed', body: "Diet, allergens and your ₹2000 budget gate are enforced server-side, not just promised." },
+  { icon: BoltIcon, title: 'Swipe to explore', body: 'Compare dishes, prices and ratings in chat.' },
+  { icon: ShieldIcon, title: 'Made for you', body: 'Your diet and allergies guide every search.' },
   { icon: PulseIcon, title: 'Live tracking', body: 'Watch your order move from placed to delivered in real time.' },
 ];
 
 export function AuthScreen({ onAuth }: { onAuth: (token: string) => void }) {
-  const [mode, setMode] = useState<'login' | 'signup'>('signup');
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -81,8 +82,7 @@ export function AuthScreen({ onAuth }: { onAuth: (token: string) => void }) {
         </div>
         <h1>Order food by just asking.</h1>
         <p className="auth-hero-sub">
-          Genie is Twiggy&apos;s ordering agent — it searches restaurants, builds your cart and places the
-          order itself, over the same MCP tools any AI assistant can call.
+          Find local favourites, build a cart and review your order before you confirm.
         </p>
         <div className="auth-hero-features">
           {FEATURES.map((f) => (
